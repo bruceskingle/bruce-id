@@ -1,0 +1,20 @@
+[package]
+name = "bruce-id"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Bruce IDs: allocated 130-bit identifiers with sortable text forms, Timestamped, Compound and Hash IDs"
+repository = "https://github.com/bruceskingle/bruce-id"
+readme = "README.md"
+keywords = ["id", "identifier", "base32", "registry", "bruce-db"]
+categories = ["encoding", "data-structures"]
+
+[package.metadata.bruce-method]
+kind = "crate"
+
+[dependencies]
+# Serialize and Deserialize for BruceId, written in the Canonical form.
+serde = "1"
+
+[dev-dependencies]
+serde_json = "1"

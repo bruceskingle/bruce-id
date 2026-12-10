@@ -1,0 +1,5 @@
+/target
+# Each developer's own links to libraries' checkouts, see bruce-method-release's link.
+.cargo/config.toml
+# Claude Code project locks
+.claude-lock.json
