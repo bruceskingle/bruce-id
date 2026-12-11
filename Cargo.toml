@@ -1,6 +1,6 @@
 [package]
 name = "bruce-id"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 description = "Bruce IDs: allocated 130-bit identifiers with sortable text forms, Timestamped, Compound and Hash IDs"
