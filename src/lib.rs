@@ -1,13 +1,13 @@
-//! Bruce IDs, the allocated identifiers of bruce-db, as the specification, bruce-db's
-//! [`docs/bruce-id.md`](https://github.com/bruceskingle/bruce-db/blob/main/docs/bruce-id.md), defines them; the
-//! sections named below are that document's.
+//! Bruce IDs, the allocated identifiers of bruce-db, as the specification,
+//! [`docs/bruce-id.md`](https://github.com/bruceskingle/bruce-id/blob/main/docs/bruce-id.md) in this repository,
+//! defines them; the sections named below are that document's.
 //!
 //! The type is a crate of its own so that both bruce-db and the record types bruce-graphql generates from a GraphQL
 //! schema can hold IDs without either depending on the other. It reads an ID in any of the specification's text forms,
 //! the Canonical, Short and Base64 forms, and writes the Canonical form wherever an ID is serialized, so that one ID
 //! always has one spelling in a record. The Base64 and Short forms are written only on request.
 //!
-//! Only the Types the specification defines, 0 to 7, are known; an ID of any other Type is refused, as Section 3.4
+//! Only the Types the specification defines, 0 to 8, are known; an ID of any other Type is refused, as Section 3.4
 //! requires. Validation beyond syntax, the ranges of Section 9.1 step 2 and the ownership of Section 9.2, is not done
 //! here.
 
@@ -31,6 +31,9 @@ const FIELD_BYTES: usize = 64;
 
 /// The longest Canonical form of a known Type, that of a 512-bit digest.
 const MAX_CANONICAL: usize = 104;
+
+/// The highest Type this implementation knows; the Types above it are reserved (Section 4.2).
+const LAST_TYPE: u8 = 8;
 
 /// The length of a Type 0 ID in the Canonical form, to which a Short form is padded.
 const TYPE0_CANONICAL: usize = 27;
@@ -117,6 +120,9 @@ pub enum BruceId {
     Sha3_256([u8; 32]),
     /// Type 7, a SHA3-512 digest.
     Sha3_512([u8; 64]),
+    /// Type 8, a Compound ID: two Base IDs, naming a thing identified by the pair, such as a membership by the group and
+    /// the member. The order is part of the value, so (A, B) and (B, A) are different IDs (Section 4.2).
+    Compound { first: BaseId, second: BaseId },
 }
 
 /// Why a string is not a Bruce ID.
@@ -271,6 +277,7 @@ const fn form_length(id_type: u8, base64: bool) -> usize {
         2 => field_chars(BASE_BITS, per_char) + field_chars(64, per_char),
         3 => field_chars(BASE_BITS, per_char) + field_chars(64, per_char) + field_chars(30, per_char),
         4 | 6 => field_chars(256, per_char),
+        8 => 2 * field_chars(BASE_BITS, per_char),
         _ => field_chars(512, per_char),
     };
     header + fields
@@ -320,6 +327,11 @@ const fn read_fields(text: &[u8], header: usize, id_type: u8, base64: bool) -> R
         6 => Ok(BruceId::Sha3_256(read_digest(&attempt!(read_field(
             text, header, 256, per_char
         ))))),
+        8 => {
+            let first = BaseId::from_field(&attempt!(read_field(text, header, BASE_BITS, per_char)));
+            let second = BaseId::from_field(&attempt!(read_field(text, header + base_chars, BASE_BITS, per_char)));
+            Ok(BruceId::Compound { first, second })
+        }
         _ => Ok(BruceId::Sha3_512(read_digest(&attempt!(read_field(
             text, header, 512, per_char
         ))))),
@@ -351,7 +363,7 @@ const fn parse_base64(text: &[u8]) -> Result<BruceId, ParseError> {
                 return Err(ParseError::NonMinimalHeader);
             }
             let id_type = value - 1;
-            if id_type > 7 {
+            if id_type > LAST_TYPE as i32 {
                 return Err(ParseError::UnknownType);
             }
             read_fields(text, 2, id_type as u8, true)
@@ -404,7 +416,7 @@ const fn parse_canonical(text: &[u8]) -> Result<BruceId, ParseError> {
         // An extended header holds a Type of 16 or more, none of which is defined.
         return Err(ParseError::UnknownType);
     }
-    if header > 7 {
+    if header > LAST_TYPE as i32 {
         return Err(ParseError::UnknownType);
     }
     read_fields(text, 1, header as u8, false)
@@ -462,7 +474,7 @@ impl BruceId {
     /// In a `const` the panic is a compile error, so an ID mistyped in a schema stops the build rather than a run:
     ///
     /// ```compile_fail
-    /// use bruce_graphql::bruce_id::BruceId;
+    /// use bruce_id::BruceId;
     /// // `O` is not in the Alphabet.
     /// const MISTYPED: BruceId = BruceId::from_literal("Z-000-000-00O");
     /// ```
@@ -484,16 +496,27 @@ impl BruceId {
             BruceId::Sha512(_) => 5,
             BruceId::Sha3_256(_) => 6,
             BruceId::Sha3_512(_) => 7,
+            BruceId::Compound { .. } => 8,
         }
     }
 
-    /// The Base ID of an ID of Type 0 to 3, or `None` for a Hash ID, which has none (Section 9.2).
+    /// The Base ID of an ID of Type 0 to 3, or `None` for a Hash ID, which has none, and for a Compound ID, which has two:
+    /// see `compound` (Section 9.2).
     pub const fn base_id(&self) -> Option<BaseId> {
         match self {
             BruceId::Base(base)
             | BruceId::Suffixed { base, .. }
             | BruceId::Seconds { base, .. }
             | BruceId::Nanoseconds { base, .. } => Some(*base),
+            _ => None,
+        }
+    }
+
+    /// The two Base IDs of a Compound ID, first and second, or `None` for any other Type. A validator classifies each
+    /// of them, and a Compound ID is valid only if both are (Section 9.1).
+    pub const fn compound(&self) -> Option<(BaseId, BaseId)> {
+        match self {
+            BruceId::Compound { first, second } => Some((*first, *second)),
             _ => None,
         }
     }
@@ -524,6 +547,10 @@ impl BruceId {
             }
             BruceId::Sha512(digest) | BruceId::Sha3_512(digest) => {
                 write_field(out, &digest_field(digest), 512, per_char)
+            }
+            BruceId::Compound { first, second } => {
+                write_field(out, &first.to_field(), BASE_BITS, per_char);
+                write_field(out, &second.to_field(), BASE_BITS, per_char);
             }
         }
     }
@@ -691,6 +718,14 @@ mod tests {
                 "I2-------------2wIV---1c6zzzz57QVZ-",
             ),
             (
+                BruceId::Compound {
+                    first: VECTOR_BASE,
+                    second: BaseId::from_u128(0x3f13800000001),
+                },
+                "80000000000000000ZJ700000580000000000000000ZJ70000001",
+                "I8-------------2wIV---1c-------------2wIV----0",
+            ),
+            (
                 BruceId::Base(BaseId::NULL),
                 "000000000000000000000000000",
                 "E----------------------",
@@ -812,7 +847,13 @@ mod tests {
             ("I0-------------2wIV---1c", ParseError::NonMinimalHeader),
             ("O--", ParseError::UnknownType),
             // Short strings are Short forms of Type 0, so a reserved or extended header needs the full 27 characters.
-            ("800000000000000000000000000", ParseError::UnknownType),
+            ("900000000000000000000000000", ParseError::UnknownType),
+            // Type 8 is known, so a 27-character one is the wrong length for it.
+            ("800000000000000000000000000", ParseError::WrongLength),
+            (
+                "I9-------------2wIV---1c-------------2wIV----0",
+                ParseError::UnknownType,
+            ),
             ("HH0000000000000000000000000", ParseError::UnknownType),
             (" 123", ParseError::InvalidCharacter),
             ("12O", ParseError::InvalidCharacter),
@@ -853,7 +894,7 @@ mod tests {
         }
 
         fn id(&mut self) -> BruceId {
-            match self.next() % 8 {
+            match self.next() % 9 {
                 0 => BruceId::Base(self.base()),
                 1 => BruceId::Suffixed {
                     base: self.base(),
@@ -871,6 +912,10 @@ mod tests {
                 4 => BruceId::Sha256(std::array::from_fn(|_| self.next() as u8)),
                 5 => BruceId::Sha512(std::array::from_fn(|_| self.next() as u8)),
                 6 => BruceId::Sha3_256(std::array::from_fn(|_| self.next() as u8)),
+                7 => BruceId::Compound {
+                    first: self.base(),
+                    second: self.base(),
+                },
                 _ => BruceId::Sha3_512(std::array::from_fn(|_| self.next() as u8)),
             }
         }
@@ -893,6 +938,32 @@ mod tests {
         let base64: Vec<String> = ids.iter().map(BruceId::base64).collect();
         assert!(canonical.windows(2).all(|pair| pair[0] <= pair[1]));
         assert!(base64.windows(2).all(|pair| pair[0] <= pair[1]));
+    }
+
+    #[test]
+    fn a_compound_id_keeps_its_order_and_gives_back_its_two_base_ids() {
+        let member = BaseId::from_u128(0x3f13800000001);
+        let forward = BruceId::Compound {
+            first: VECTOR_BASE,
+            second: member,
+        };
+        let reverse = BruceId::Compound {
+            first: member,
+            second: VECTOR_BASE,
+        };
+        assert_ne!(forward, reverse);
+        assert_ne!(forward.canonical(), reverse.canonical());
+        assert_eq!(forward.compound(), Some((VECTOR_BASE, member)));
+        assert_eq!(forward.base_id(), None);
+        assert_eq!(forward.short(), None);
+        assert_eq!(forward.to_string(), forward.canonical());
+        assert_eq!(BruceId::Base(VECTOR_BASE).compound(), None);
+        // A Compound ID of two Base IDs is never the Type 1 ID with the second as its Suffix.
+        let suffixed = BruceId::Suffixed {
+            base: VECTOR_BASE,
+            suffix: member,
+        };
+        assert_ne!(BruceId::parse_str(&forward.canonical()), Ok(suffixed));
     }
 
     #[test]

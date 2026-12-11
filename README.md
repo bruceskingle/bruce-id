@@ -10,10 +10,11 @@ Hash ID holds a digest. Each ID has text forms that sort in the order of its val
   Type 0 ID has one.
 - **Base64:** the shortest text form, in an alphabet chosen so that it still sorts.
 
-The specification is [bruce-id.md](https://github.com/bruceskingle/bruce-db/blob/main/docs/bruce-id.md) in
-[bruce-db](https://github.com/bruceskingle/bruce-db), the record store which names everything by Bruce IDs. This crate
-reads and writes the IDs. The checks which need a Registry or a Domain, whether a Node may issue an ID and who owns a
-Block, are bruce-db's.
+The specification is [docs/bruce-id.md](docs/bruce-id.md), and this crate implements it. The Registry, which allocates
+Global Blocks, is run as a Domain of [bruce-db](https://github.com/bruceskingle/bruce-db), the record store which names
+everything by Bruce IDs, and is described in its
+[docs/registry.md](https://github.com/bruceskingle/bruce-db/blob/main/docs/registry.md). The checks which need a
+Registry or a Domain, whether a Node may issue an ID and who owns a Block, are bruce-db's too.
 
 ```rust
 use bruce_id::BruceId;
@@ -27,9 +28,8 @@ assert_eq!(id.short().as_deref(), Some("Z-J70-000-058"));
 `BruceId` implements serde's `Serialize` and `Deserialize`. It reads any of the three forms and always writes the
 Canonical one, so that one ID has one spelling in a record.
 
-**Status:** Types 0 to 7 are implemented and pass the specification's test vectors. Type 8, the Compound ID of two Base
-IDs, is still to be added. The text forms and the Types are fixed by the specification, but the crate's API may change
-before 1.0.
+**Status:** every Type the specification defines, 0 to 8, is implemented and passes its test vectors. The text forms
+and the Types are fixed by the specification, but the crate's API may change before 1.0.
 
 Its first users are [bruce-db](https://github.com/bruceskingle/bruce-db) and
 [bruce-graphql](https://github.com/bruceskingle/bruce-graphql), whose generated record types hold Bruce IDs.
