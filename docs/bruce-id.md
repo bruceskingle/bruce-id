@@ -5,13 +5,13 @@
 ### 1.1. Purpose and scope
 
 A Bruce ID is an identifier allocated from a hierarchical address space modelled on IPv6. A Base ID is 130 bits, written
-as 26 characters of 5 bits. A Suffix of 130 further bits gives the holder of a Base ID an address space of its own below
+as 26 characters of 5 bits. An Index of 130 further bits gives the holder of a Base ID an address space of its own below
 it. An optional timestamp identifies an entity at a moment, for time series data. IDs are written in a base-32 alphabet
 of the digits and the capital letters other than `E`, `I`, `O` and `U`, so that they are readable and hard to confuse
 when spoken, with no upper and lower case, no `I` and `1` and no `O` and `0`, sort correctly as plain text, spell few
 words, and are legal in a file name, a URL and a DNS label without escaping. A shorter Base64 form, which sorts too but
-is case-sensitive, is defined for transport and for stores where case is safe. Hash IDs, Types 4 to 7, hold
-a cryptographic digest in place of a Base ID, to name content by what it is.
+is case-sensitive, is defined for transport and for stores where case is safe. Hash IDs, Types 4 to 7, hold a
+cryptographic digest in place of a Base ID, to name content by what it is.
 
 This document specifies the alphabet, the text forms and how they are parsed, the structure of an ID, timestamps, the
 address space, what the Registry records when it allocates a Block, how a node issues IDs, and how an ID is validated.
@@ -50,11 +50,14 @@ its ID, a checksum or an authenticator is kept alongside it; that is outside thi
 
 - **Bruce ID**, or **ID**: any identifier of this specification.
 - **Base ID**: the 130-bit value which identifies an entity, written as 26 characters, without a timestamp.
-- **Type**: the kind of an ID, which determines which fields it has. The initial Types are 0 to 8 (Section 4.2).
+- **Type**: the kind of an ID, which determines which fields it has. The initial Types are 0 to 9 (Section 4.2).
 - **Type header**: the first one or more characters of an ID, which encode its Type.
-- **Field**: one fixed-width part of an ID: the Base ID, the Suffix, the seconds, the nanoseconds, a digest, or the
-  second Base ID of a Compound ID.
-- **Suffix**: a second 130-bit Field, following the Base ID in a Type 1 ID, which the holder of the Base ID allocates.
+- **Field**: one fixed-width part of an ID: the Base ID, a Type 1 ID's Index, the seconds, the nanoseconds, a digest, or
+  the second Base ID of a Compound ID.
+- **Indexed ID**: an ID of Type 1, 2, 3, 8 or 9, a Base ID followed by an **Index**, which places it under that Base ID:
+  a 130-bit Field which the holder of the Base ID allocates, in a Type 1 ID, earlier called the Suffix; the timestamp of
+  a Type 2 or 3 ID; the second Base ID of a Type 8 ID; or the digest of a Type 9 ID (Section 4.2).
+- **Simple ID**: an ID which is not an Indexed ID: a Type 0 ID or a Hash ID, read as one value.
 - **Compound ID**: a Type 8 ID, two Base IDs, naming a thing which is identified by the pair, such as a membership by
   the group and the member (Section 4.2).
 - **Alphabet**: the 32 characters in which an ID is written (Section 3.1).
@@ -205,6 +208,10 @@ An implementation MUST provide the parser of Section 3.4 and methods which write
 of Section 3.2. Its tests MUST show that every form it writes, for every Type, parses back to the ID it was written
 from, and that the Canonical and Base64 forms preserve order (Appendix A).
 
+The Rust implementation presents an ID as a trait, `BruceId`, implemented by `SimpleId`, for a Simple ID, and
+`IndexedId`, whose `base_id()` returns its Base ID and `index()` its Index, typed by the ID's Type: an allocated Index,
+a timestamp, a second Base ID or a digest (Section 4.2).
+
 ## 4. Structure
 
 In the Canonical and Base64 forms an ID is a Type header followed by fixed-width Fields. The Type determines which
@@ -248,7 +255,7 @@ after that of a lower one.
 | Type                             | Header    | Fields after the header       | Canonical | Base64 |
 | -------------------------------- | --------- | ----------------------------- | --------- | ------ |
 | 0, a Base ID                     | `0`, `E`  | Base ID                       | 27        | 23     |
-| 1, a Base ID with a Suffix       | `1`, `I1` | Base ID, Suffix               | 53        | 46     |
+| 1, a Base ID with an Index       | `1`, `I1` | Base ID, Index                | 53        | 46     |
 | 2, timestamped to the second     | `2`, `I2` | Base ID, seconds              | 40        | 35     |
 | 3, timestamped to the nanosecond | `3`, `I3` | Base ID, seconds, nanoseconds | 46        | 40     |
 | 4, a SHA-256 digest              | `4`, `I4` | Digest of 256 bits            | 53        | 45     |
@@ -256,12 +263,13 @@ after that of a lower one.
 | 6, a SHA3-256 digest             | `6`, `I6` | Digest of 256 bits            | 53        | 45     |
 | 7, a SHA3-512 digest             | `7`, `I7` | Digest of 512 bits            | 104       | 88     |
 | 8, a compound of two Base IDs    | `8`, `I8` | first Base ID, second Base ID | 53        | 46     |
+| 9, a Base ID with a digest       | `9`, `I9` | Base ID, digest of 256 bits   | 79        | 67     |
 
 The lengths are in characters, the header included.
 
-A Type 1 ID is a Base ID followed by a **Suffix**: 130 further bits which the holder of the Base ID, or of a Block
+A Type 1 ID is a Base ID followed by an **Index**: 130 further bits which the holder of the Base ID, or of a Block
 containing it, allocates as it sees fit, an address space of its own under every Base ID. The Base ID Field of a Type 1
-ID is subject to allocation as any Base ID is; the Suffix needs no Allocation beyond it (Section 8). A Type 1 ID is for
+ID is subject to allocation as any Base ID is; the Index needs no Allocation beyond it (Section 8). A Type 1 ID is for
 the things a holder makes in quantity, such as a database's records, so that its Block is spent only on the things it
 names once.
 
@@ -272,19 +280,31 @@ content (Section 1.3).
 
 A Type 8 ID is a **Compound ID**: two Base IDs, the first followed by the second, naming a thing which is identified by
 the pair of entities and has no identity apart from them, such as a membership by the group and the member, or an
-agreement between two parties by the two. Anyone who knows the two entities constructs the same ID without
-coordination, as with a timestamped ID, and reads the two back from it, as a hash would not allow. The order of the two
-Base IDs is part of the value: the pair (A, B) and the pair (B, A) are different IDs, so a relation and its reverse,
-or each party's record of one agreement, have IDs of their own. A Compound ID needs no Allocation beyond that of its two
-Base IDs, and a reader checks it by checking them (Section 9). It is a distinct Type rather than a Type 1 whose Suffix
-is the second Base ID so that it can never coincide with an ID a holder allocated under the first.
+agreement between two parties by the two. Anyone who knows the two entities constructs the same ID without coordination,
+as with a timestamped ID, and reads the two back from it, as a hash would not allow. The order of the two Base IDs is
+part of the value: the pair (A, B) and the pair (B, A) are different IDs, so a relation and its reverse, or each party's
+record of one agreement, have IDs of their own. A Compound ID needs no Allocation beyond that of its two Base IDs, and a
+reader checks it by checking them (Section 9). It is a distinct Type rather than a Type 1 whose Index is the second Base
+ID so that it can never coincide with an ID a holder allocated under the first.
+
+A Type 9 ID is a Base ID followed by a SHA-256 digest, naming a thing under the Base ID by what it is about, where that
+is too long to be an Index of its own: anyone who knows it constructs the same ID without coordination, as with a
+Compound ID. The digest is of a value the Base ID's holder defines, such as bruce-db's digest of an Exception's kind and
+the ID it concerns (bruce-db's exceptions.md Section 3.2), and the ID needs no Allocation beyond its Base ID's. Unlike a
+Hash ID it names a thing, not content, and its Base ID places it, so that every Type 9 ID under one Base ID sorts
+together.
 
 Two IDs of different Types are distinct values, however alike their internal structure may appear. A Type 2 ID and a
 Type 3 ID with the same Base ID and seconds, the Type 3 ID having zero nanoseconds, are NOT the same value.
 
 For this reason, any entity issuing timestamped IDs SHOULD issue all IDs in the same Type.
 
-Every Type not in the table, 9 to 15 and every extended Type from 16 up, is reserved. A new Type is added only by a
+Types 1, 2, 3, 8 and 9 are **Indexed IDs**: a Base ID followed by an **Index**, the Index a holder allocates, a
+timestamp, a second Base ID or a digest, so that the Indexed IDs of one Type under one Base ID sort together and its
+Index orders it among them. Every other ID, Type 0 and the Hash IDs, is a **Simple ID**, which an application treats as
+one value. A Type 0 ID is a Base ID itself, but has no Index.
+
+Every Type not in the table, 10 to 15 and every extended Type from 16 up, is reserved. A new Type is added only by a
 change to this specification (Section 10).
 
 ### 4.3. Field encoding
@@ -297,7 +317,7 @@ ID in which they are not. A digest is read as a number, its first byte most sign
 | Field                     | Bits | Canonical characters | Pad bits | Base64 characters | Pad bits |
 | ------------------------- | ---- | -------------------- | -------- | ----------------- | -------- |
 | Base ID                   | 130  | 26                   | 0        | 22                | 2        |
-| Suffix                    | 130  | 26                   | 0        | 22                | 2        |
+| Index of a Type 1 ID      | 130  | 26                   | 0        | 22                | 2        |
 | Seconds, sign bit flipped | 64   | 13                   | 1        | 11                | 2        |
 | Nanoseconds               | 30   | 6                    | 0        | 5                 | 0        |
 | Digest of 256 bits        | 256  | 52                   | 4        | 43                | 2        |
@@ -310,11 +330,11 @@ bits, and a Block is a plain string Prefix of the Base ID Field. The nanoseconds
 ### 4.4. Binary form
 
 For binary storage, one byte for each character of the Type header holding its value from 0 to 31, then the Base ID as
-17 bytes with the top six bits zero, the Suffix as 17 bytes likewise, the seconds as 8 bytes and the nanoseconds as 4
-bytes with the top two bits zero, all most significant byte first: 18, 35, 26 and 30 bytes for Types 0, 1, 2 and 3, and
-35 for Type 8, whose second Base ID is written as the first is. A Hash ID is its header byte followed by the digest as
-the function gives it: 33 bytes for Types 4 and 6, and 65 for Types 5 and 7. Binary IDs sort in the same order as
-canonical text.
+17 bytes with the top six bits zero, a Type 1 ID's Index as 17 bytes likewise, the seconds as 8 bytes and the
+nanoseconds as 4 bytes with the top two bits zero, all most significant byte first: 18, 35, 26 and 30 bytes for Types 0,
+1, 2 and 3, and 35 for Type 8, whose second Base ID is written as the first is, and 50 for Type 9, the Base ID followed
+by the digest as the function gives it. A Hash ID is its header byte followed by the digest as the function gives it: 33
+bytes for Types 4 and 6, and 65 for Types 5 and 7. Binary IDs sort in the same order as canonical text.
 
 ## 5. Timestamps
 
@@ -417,7 +437,9 @@ for IDs this specification assigns one by one: `1-000-000-000` to `1-000-000-ZZZ
 entities (bruce-db's registry.md Section 2), the Domain `1-000-000-000`, its first Owner `1-000-000-001` and its Root SC
 `1-000-000-002`; `1-000-001-000` to `1-000-001-ZZZ` for the Policies bruce-db publishes ([domains.md] Section 5), the
 first being `1-000-001-000`; `1-000-002-000` to `1-000-002-ZZZ` for the CipherSuites bruce-db publishes ([protection.md]
-Section 3), Suite 1 being `1-000-002-001`; and `1-000-003-000` to `1-000-00Z-ZZZ` kept for assignments to come.
+Section 3), Suite 1 being `1-000-002-001`; `1-000-003-000` to `1-000-003-ZZZ` for the kinds of index bruce-db keeps
+([domains.md] Section 6), whose Sequences are named by the Compound ID of their owner and the index's ID; and
+`1-000-004-000` to `1-000-00Z-ZZZ` kept for assignments to come.
 Everything else the Registry names, its other Security Contexts, its Node, Devices and Keys, its Bindings, is issued in
 order from `1-000-010-000` by the Registry's Node, whose sub-Block is `1-000-01X-XXX`, 2^20 IDs, as Section 8 describes,
 so that the Registry spends no Global Block on itself and its IDs are short. The rest of the range is unassigned until
@@ -467,6 +489,7 @@ from the two ends: the lowest Prefix, under `1`, for the things of this specific
 | 10        | `1-000-000-000` to `1-000-000-ZZZ` | /115                         | The Registry Domain, its first Owner and its Root SC   |
 | 10        | `1-000-001-000` to `1-000-001-ZZZ` | /115                         | The Policies bruce-db publishes                        |
 | 10        | `1-000-002-000` to `1-000-002-ZZZ` | /115                         | The CipherSuites bruce-db publishes                    |
+| 10        | `1-000-003-000` to `1-000-003-ZZZ` | /115                         | The kinds of index bruce-db keeps                      |
 | 10        | `1-000-010-000` to `1-000-01Z-ZZZ` | /110                         | The Registry's Node: everything else it names, in order |
 | 10        | `Z-000-000-000` to `Z-ZZZ-ZZZ-ZZZ` | /85, sixteen `0`s then `Z`   | The Test Block: documentation and tests                |
 | any other |                                    |                              | Reserved and unassigned                                |
@@ -569,9 +592,9 @@ or a restore from backup. Within a Domain, a Node holds a sub-Block of the Domai
 - **Exhaustion.** A Node asks its Domain for more when half of its sub-Block is used, and a Domain asks the Registry to
   widen when half of its Block is used, not when either is full. How a Node asks, and how a Domain tells its peers, is
   domains.md Section 2.2.
-- **Type 1 IDs.** The Suffix is issued under a Base ID the Node holds, or one in a Block it holds, and needs no
+- **Type 1 IDs.** The Index is issued under a Base ID the Node holds, or one in a Block it holds, and needs no
   Allocation beyond the Base ID's. A bruce-db Node forms it from two numbers its store already persists: the store's
-  generation, which changes on a restore from backup, followed by the record's sequence number, so that Suffixes are
+  generation, which changes on a restore from backup, followed by the record's sequence number, so that Indexes are
   unique under the Node's Base ID without any further mark and sort in write order within a generation.
 - **Timestamped IDs** need no Allocation. The issuer applies the uniqueness rule of Section 5.2 to the Base ID it
   stamps. A sensor's Base ID typically comes from the Block of the Node which registered the sensor.
@@ -647,7 +670,7 @@ form is `Z-J70-000-058`, so it lies in the Test Block (Section 6.3). The seconds
 | Case                | Input                      | Canonical                                               | Length |
 | ------------------- | -------------------------- | ------------------------------------------------------- | ------ |
 | Type 0              | the Base ID                | `00000000000000000ZJ70000058`                           | 27     |
-| Type 1              | Suffix = 1                 | `10000000000000000ZJ7000005800000000000000000000000001` | 53     |
+| Type 1              | Index = 1                  | `10000000000000000ZJ7000005800000000000000000000000001` | 53     |
 | Type 2              | s = 1796303885             | `20000000000000000ZJ700000588000001NJ2V0D`              | 40     |
 | Type 3              | the same s, ns = 123456789 | `30000000000000000ZJ700000588000001NJ2V0D3NQL8N`        | 46     |
 | Type 2, the epoch   | s = 0                      | `20000000000000000ZJ700000588000000000000`              | 40     |
